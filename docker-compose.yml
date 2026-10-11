@@ -43,6 +43,8 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
+      args:
+        MAVEN_MIRROR: ${MAVEN_MIRROR:-aliyun}
     container_name: lifearchive-backend
     restart: unless-stopped
     ports:
