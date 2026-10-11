@@ -1,6 +1,7 @@
 # 密钥与本地配置
 .env
 *.local
+docker-compose.override.yml
 
 # 项目级本地记忆 / WorkBuddy 数据
 .workbuddy/
