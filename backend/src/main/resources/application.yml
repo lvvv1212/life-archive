@@ -28,6 +28,19 @@ spring:
 server:
   port: 8080
 
+# 监控端点（OpsDeck 阶段2：Prometheus 采集 /actuator/prometheus）
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      show-details: always
+  metrics:
+    tags:
+      application: life-archive
+
 # MyBatis Plus 配置
 mybatis-plus:
   configuration:
