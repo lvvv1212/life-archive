@@ -2,15 +2,9 @@
   <div class="assistant-page">
     <div class="chat-container" ref="chatBox">
       <div v-if="!msgs.length" class="welcome">
-        <div class="welcome-icon-wrap">
-          <svg width="64" height="64" viewBox="0 0 64 64">
-            <circle cx="32" cy="32" r="30" fill="url(#wag2)"/>
-            <text x="32" y="42" text-anchor="middle" font-size="28">🤖</text>
-            <defs><linearGradient id="wag2"><stop stop-color="#E8894B"/><stop offset="1" stop-color="#D4956B"/></linearGradient></defs>
-          </svg>
-        </div>
-        <h2>AI 记忆助手</h2>
-        <p>向我提问，我会从你的记忆档案中寻找答案</p>
+        <img width="58" src="/favicon.svg" alt=""/>
+        <h2>记忆助手</h2>
+        <p>{{ demo?'示例档案使用本地关键词检索。试着问问小满的旅行。':'向档案提问，点开引用即可查看原文。启用在线 AI 时，问题、近期对话和相关文字可能发送给 DeepSeek。' }}</p>
         <div class="suggest-row">
           <el-button v-for="q in tips" :key="q" class="suggest-btn" @click="send(q)">{{ q }}</el-button>
         </div>
@@ -20,11 +14,11 @@
         <div class="msg-avatar">{{ m.role==='user'?'👤':'🤖' }}</div>
         <div class="msg-bubble-wrap">
           <div class="msg-bubble" :class="m.role">
-            <div v-html="md(m.content)"/>
+            <ReadingText :text="m.content"/>
             <div v-if="m.sources?.length" class="msg-src">
               <el-divider/>
-              <span class="src-title">📚 参考记忆：</span>
-              <el-tag v-for="(s,si) in m.sources" :key="si" size="small" effect="plain" style="margin:2px">{{ s.title }}</el-tag>
+              <span class="src-title">参考记忆</span>
+              <router-link v-for="s in m.sources" :key="s.id" :to="{path:'/memories',query:{id:s.id}}">{{s.title}} ↗</router-link>
             </div>
           </div>
           <button class="msg-del-btn" @click="delMsg(i)" title="删除这条消息">
@@ -41,11 +35,11 @@
 
     <div class="input-bar">
       <div class="input-top-actions" v-if="msgs.length">
-        <el-button text size="small" class="clear-all-btn" @click="clearAll">
+        <el-button text size="small" class="clear-all-btn" :disabled="thinking" @click="clearAll">
           <el-icon><Delete /></el-icon> 清空对话
         </el-button>
       </div>
-      <el-input v-model="input" placeholder="问点关于你的事..." @keydown.enter.exact="send()" resize="none" :rows="2" type="textarea"/>
+      <el-input v-model="input" placeholder="问点关于你的事..." @keydown.enter.exact="enter" resize="none" :rows="2" type="textarea"/>
       <div class="input-foot">
         <span>Enter 发送</span>
         <el-button class="btn-primary" :disabled="!input.trim()||thinking" :loading="thinking" @click="send()">
@@ -57,44 +51,46 @@
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick, onMounted } from 'vue'
+import { ref, nextTick } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Promotion, Delete } from '@element-plus/icons-vue'
 import { chatApi } from '@/api/assistant'
+import ReadingText from '@/components/ReadingText.vue'
+import {isDemo} from '@/utils/auth'
+const demo=isDemo()
+function enter(e:KeyboardEvent){
+  if(e.isComposing) return
+  e.preventDefault()
+  send()
+}
 
 const msgs = ref<Array<{role:string;content:string;sources?:any[]}>>([])
 const input = ref('');const thinking = ref(false);const chatBox = ref<HTMLElement>()
 
-const tips=['我有哪些重要的记忆？','我最近一次旅行是什么时候？','总结一下我的大学生活','去年最开心的一件事是什么？']
-
-onMounted(()=>{
-  const s=localStorage.getItem('assistant_history');if(s)try{msgs.value=JSON.parse(s)}catch{}
-})
+const tips=demo?['我最近一次旅行是什么时候？','大学生活','开心','图书馆']:['我最近一次旅行是什么时候？','总结一下我的大学生活','去年最开心的一件事是什么？']
 
 const send = async (text?: string) => {
   const t = (text || input.value).trim(); if (!t || thinking.value) return
-  input.value=''; msgs.value.push({role:'user',content:t});save();scroll()
+  input.value=''; msgs.value.push({role:'user',content:t});scroll()
   thinking.value=true
   try {
-    const history = msgs.value.slice(-12).map(m=>({role:m.role,content:m.content}))
+    const history = msgs.value.slice(-13,-1).map(m=>({role:m.role,content:m.content}))
     const r:any = await chatApi(t, history)
     msgs.value.push({role:'assistant',content:r.data.answer||'抱歉，无法回答。',sources:r.data.sources||[]})
   } catch (e:any) { msgs.value.push({role:'assistant',content:'抱歉，系统忙，请稍后再试。'});ElMessage.error(e?.message) }
-  finally { thinking.value=false;save();scroll() }
+  finally { thinking.value=false;scroll() }
 }
 
-const delMsg = (idx: number) => { msgs.value.splice(idx, 1); save(); ElMessage.success('已删除') }
+const delMsg = (idx: number) => { msgs.value.splice(idx, 1); ElMessage.success('已删除') }
 
 const clearAll = async () => {
   try {
     await ElMessageBox.confirm('确定清空所有对话记录吗？', '清空对话', { type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消' })
-    msgs.value = []; save(); ElMessage.success('对话已清空')
+    msgs.value = []; ElMessage.success('对话已清空')
   } catch { /* 取消 */ }
 }
 
 const scroll = async () => { await nextTick(); chatBox.value&&(chatBox.value.scrollTop=chatBox.value.scrollHeight) }
-const save = () => localStorage.setItem('assistant_history',JSON.stringify(msgs.value.slice(-50)))
-const md = (t:string) => t.replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/\n/g,'<br>')
 </script>
 
 <style scoped>
@@ -159,4 +155,11 @@ const md = (t:string) => t.replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').repla
 .input-foot span{color:var(--text-muted);font-size:12px}
 :deep(.el-textarea__inner){border-radius:var(--radius-md);border-color:rgba(200,160,120,0.15)}
 :deep(.el-textarea__inner:focus){border-color:var(--color-primary-light);box-shadow:0 0 0 2px rgba(232,137,75,0.12)}
+.msg-src a{display:block;overflow-wrap:anywhere;color:var(--color-primary);padding:5px 0}
+.msg-bubble{min-width:0;overflow-wrap:anywhere}
+.suggest-row .el-button{margin:0}
+.welcome h2{margin-top:12px;font-size:26px}
+.welcome p{max-width:540px;line-height:1.8;margin:12px auto 24px}
+.assistant-page{height:calc(100dvh - 142px);min-height:440px}
+@media(max-width:900px){.assistant-page{height:calc(100dvh - 170px)}.welcome{padding:18px 4px}.msg-del-btn{opacity:1}.msg-bubble-wrap{max-width:84%}.msg-row{padding:0}}
 </style>

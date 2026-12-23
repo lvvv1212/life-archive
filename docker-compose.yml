@@ -54,6 +54,8 @@ services:
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-root}
       SPRING_DATA_REDIS_HOST: redis
+      LIFEARCHIVE_JWT_SECRET: ${LIFEARCHIVE_JWT_SECRET:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       # RAG ONNX 向量化模型：ModelScope 国内镜像源（HF/hf-mirror 在本网络不可达）+ 显式缓存目录（挂载 spring-ai-cache 卷持久化）
       SPRING_AI_EMBEDDING_TRANSFORMER_ONNX_MODEL_URI: https://modelscope.cn/models/AI-ModelScope/all-MiniLM-L6-v2/resolve/master/onnx/model.onnx
       SPRING_AI_EMBEDDING_TRANSFORMER_TOKENIZER_URI: https://modelscope.cn/models/AI-ModelScope/all-MiniLM-L6-v2/resolve/master/tokenizer.json

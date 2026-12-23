@@ -8,6 +8,7 @@ import com.lifearchive.service.UserService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.DigestUtils;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 import java.nio.charset.StandardCharsets;
 
@@ -17,6 +18,8 @@ import java.nio.charset.StandardCharsets;
 @Service
 public class UserServiceImpl implements UserService {
 
+    private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+
     @Autowired
     private UserMapper userMapper;
 
@@ -25,6 +28,10 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public User register(String username, String password, String email) {
+        if (username == null || username.isBlank() || username.length() < 3 || username.length() > 20
+                || password == null || password.length() < 6 || password.getBytes(StandardCharsets.UTF_8).length > 72) {
+            throw new IllegalArgumentException("用户名需 3 至 20 个字符，密码至少 6 个字符且不超过 72 字节");
+        }
         // 检查用户名是否已存在
         LambdaQueryWrapper<User> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(User::getUsername, username);
@@ -44,8 +51,8 @@ public class UserServiceImpl implements UserService {
         // 创建用户
         User user = new User();
         user.setUsername(username);
-        user.setPassword(md5Password(password));
-        user.setEmail(email);
+        user.setPassword(encoder.encode(password));
+        user.setEmail(email == null || email.isBlank() ? null : email);
         user.setNickname(username);
 
         userMapper.insert(user);
@@ -64,8 +71,17 @@ public class UserServiceImpl implements UserService {
             throw new RuntimeException("用户名或密码错误");
         }
 
-        if (!user.getPassword().equals(md5Password(password))) {
+        boolean legacy = user.getPassword().matches("[0-9a-f]{32}");
+        if (password == null || !(legacy ? user.getPassword().equals(md5Password(password))
+                : encoder.matches(password, user.getPassword()))) {
             throw new RuntimeException("用户名或密码错误");
+        }
+
+        if (legacy && password.getBytes(StandardCharsets.UTF_8).length <= 72) {
+            User upgrade = new User();
+            upgrade.setId(user.getId());
+            upgrade.setPassword(encoder.encode(password));
+            userMapper.updateById(upgrade);
         }
 
         return jwtUtils.generateToken(user.getId(), user.getUsername());
@@ -92,7 +108,7 @@ public class UserServiceImpl implements UserService {
     }
 
     /**
-     * MD5 密码加密（生产环境建议使用 BCrypt）
+     * 仅供旧账号首次登录时迁移
      */
     private String md5Password(String password) {
         return DigestUtils.md5DigestAsHex(password.getBytes(StandardCharsets.UTF_8));

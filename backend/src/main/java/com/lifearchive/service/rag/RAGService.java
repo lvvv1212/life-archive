@@ -18,7 +18,6 @@ import java.time.Year;
 public class RAGService {
 
     @Autowired private KnowledgeBaseService knowledgeBase;
-    @Autowired private VectorStore vectorStore;
     @Autowired private LLMClient llmClient;
 
     @Value("${app.ai.rag.max-retrieve:3}")
@@ -44,7 +43,7 @@ public class RAGService {
         put("再见",      "再见！随时回来，你的记忆我一直帮你保管着～");
         put("你能做什么", "我可以：\n"
                          + "🔍 **检索记忆** — 从你的个人档案中找答案\n"
-                         + "📝 **分析记忆** — 自动识别照片地点、情绪、标签\n"
+                         + "📝 **分析记忆** — 根据文字描述整理地点、情绪和标签\n"
                          + "📊 **数据统计** — 你的记忆数量、情绪分布等\n"
                          + "✍️ **回忆生成** — 撰写你的人生故事\n\n"
                          + "试试问我一些关于你过去的问题吧！");
@@ -60,12 +59,22 @@ public class RAGService {
             return Map.of("answer", chitChatAnswer, "sources", List.of());
         }
 
+        if (question.matches("我(的)?(最近一次|上一次|第一次)旅行(是)?(在)?(什么时候|哪天|在哪里|去了哪里)[？?]?")) {
+            var trip = knowledgeBase.findTrip(userId, question.contains("第一次"));
+            if (trip.isEmpty()) return Map.of("answer", "还没有找到标为旅行或写有「旅行」的记录。", "sources", List.of());
+            var m = trip.get();
+            var date = m.getEventTime() != null ? m.getEventTime() : m.getCreatedAt();
+            String where = m.getLocation() == null || m.getLocation().isBlank() ? "" : " · " + m.getLocation();
+            return Map.of("answer", date.toLocalDate() + where + "，你记录了「" + m.getTitle() + "」。",
+                    "sources", List.of(Map.of("id", m.getId(), "title", m.getTitle())));
+        }
+
         // --- 一层：知识库就绪 ---
-        if (vectorStore.size() == 0) knowledgeBase.buildIndex(userId);
+        var retrieved = knowledgeBase.search(userId, question, maxRetrieve);
 
         // --- 二层：简单记忆查询 → 本地结构化回答 ---
         if (isSimpleMemoryQuery(question)) {
-            List<VectorStore.SearchResult> hit = vectorStore.search(question, maxRetrieve);
+            var hit = retrieved;
             if (!hit.isEmpty()) {
                 // 年份/情绪等结构化限定问题（今年/去年/开心/难忘）直接尝试本地回答，不依赖语义相似度；
                 // 模糊记忆查询需较高语义相关度(>0.45)才本地回答，避免答非所问
@@ -82,20 +91,13 @@ public class RAGService {
         }
 
         // --- 三层：RAG 检索 ---
-        List<VectorStore.SearchResult> retrieved = vectorStore.search(question, maxRetrieve);
         String context = buildCompactContext(retrieved);
 
         // --- 四层：如果记忆数据为空，跳过 LLM 直接返回引导 ---
         // 真实余弦相似度：0.20 为「是否命中相关记忆」的宽松门槛（保召回，避免误报“没有找到”）
         boolean hasRelevantMemory = !retrieved.isEmpty() && retrieved.get(0).similarity > 0.20;
         if (!hasRelevantMemory) {
-            return Map.of("answer",
-                    "我在你的记忆档案中还没有找到相关信息 🧐\n\n"
-                    + "**可能的原因：**\n"
-                    + "1. 还没有上传相关记忆 → 去「上传记忆」添加照片或日记\n"
-                    + "2. 记忆还未 AI 分析 → 去「记忆列表」点击 AI 分析按钮\n\n"
-                    + "**提示：** 上传并分析足够多的记忆后，我就能更好地回答你的问题啦！",
-                    "sources", List.of());
+            return Map.of("answer", "没有找到相关记录。试试标题、地点或心情里的关键词，或先去「记录新记忆」添加内容。", "sources", List.of());
         }
 
         // --- 五层：调用 LLM ---
@@ -293,6 +295,7 @@ public class RAGService {
         return hits.stream()
                 .filter(r -> r.similarity > 0.20)
                 .map(r -> Map.<String, Object>of(
+                        "id", r.metadata.get("id"),
                         "title", r.metadata.getOrDefault("title", ""),
                         "similarity", Math.round(r.similarity * 1000) / 10.0))
                 .toList();

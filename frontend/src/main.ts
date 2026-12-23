@@ -1,25 +1,27 @@
 import { createApp } from 'vue'
-import ElementPlus from 'element-plus'
+import {
+  ElButton, ElCol, ElConfigProvider, ElDatePicker, ElDialog, ElDivider, ElEmpty,
+  ElForm, ElFormItem, ElIcon, ElInput, ElLoading, ElOption, ElPagination,
+  ElRadioButton, ElRadioGroup, ElRow, ElSelect, ElSkeleton, ElTabPane, ElTable,
+  ElTableColumn, ElTabs, ElTag, ElUpload,
+} from 'element-plus'
 import 'element-plus/dist/index.css'
 import './styles/design-system.css'
 import './styles/effects.css'
-import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import App from './App.vue'
 import router from './router'
-import { vTilt } from './directives/tilt'
 
 const app = createApp(App)
-
-// 注册 Element Plus
-app.use(ElementPlus)
-
-// 注册卡片光标聚光 + 微倾斜指令
-app.directive('tilt', vTilt)
-
-// 注册所有图标
-for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
-  app.component(key, component)
-}
-
+for (const component of [
+  ElButton, ElCol, ElConfigProvider, ElDatePicker, ElDialog, ElDivider, ElEmpty,
+  ElForm, ElFormItem, ElIcon, ElInput, ElOption, ElPagination, ElRadioButton,
+  ElRadioGroup, ElRow, ElSelect, ElSkeleton, ElTabPane, ElTable, ElTableColumn,
+  ElTabs, ElTag, ElUpload,
+]) app.component(component.name!, component)
+app.use(ElLoading)
+// 其他标签页切换账号时，清掉当前页面缓存的对话、文章和媒体。
+window.addEventListener('storage', event => {
+  if (event.key === 'token' || event.key === null) window.location.reload()
+})
 app.use(router)
 app.mount('#app')

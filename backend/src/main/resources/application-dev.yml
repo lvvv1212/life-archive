@@ -21,6 +21,7 @@ spring:
   # 关闭 Redis 自动配置（开发环境不需要）
   autoconfigure:
     exclude:
+      - org.springframework.ai.model.transformers.autoconfigure.TransformersEmbeddingModelAutoConfiguration
       - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
       - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
 

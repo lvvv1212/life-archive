@@ -20,6 +20,8 @@ public class UserController {
     @Autowired
     private UserService userService;
 
+    @Autowired private com.lifearchive.common.JwtUtils jwtUtils;
+
     /**
      * 用户注册
      */
@@ -47,6 +49,7 @@ public class UserController {
         );
         Map<String, Object> data = new HashMap<>();
         data.put("token", token);
+        data.put("userId", jwtUtils.getUserIdFromToken(token));
         return Result.success("登录成功", data);
     }
 

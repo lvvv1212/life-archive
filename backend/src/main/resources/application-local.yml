@@ -1,0 +1,14 @@
+# 与 dev 一同启用（dev,local），沿用嵌入式数据库、表结构和本地关键词检索。
+spring:
+  datasource:
+    url: jdbc:h2:file:./data/life_archive;MODE=MySQL;WRITE_DELAY=0
+  h2:
+    console:
+      enabled: false
+
+server:
+  address: 127.0.0.1
+
+app:
+  upload:
+    path: ./data/upload/

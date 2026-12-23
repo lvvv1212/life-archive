@@ -16,27 +16,12 @@ public class JwtInterceptor implements HandlerInterceptor {
     @Autowired
     private JwtUtils jwtUtils;
 
-    // 不需要认证的路径
-    private static final String[] EXCLUDE_PATHS = {
-            "/api/user/register",
-            "/api/user/login",
-            "/api/health",
-            "/upload/"
-    };
-
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response,
                              Object handler) throws Exception {
         // OPTIONS 预检请求放行
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             return true;
-        }
-
-        String path = request.getRequestURI();
-        for (String excludePath : EXCLUDE_PATHS) {
-            if (path.startsWith(excludePath)) {
-                return true;
-            }
         }
 
         // 获取 Authorization 头

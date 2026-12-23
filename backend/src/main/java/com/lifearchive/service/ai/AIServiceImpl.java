@@ -43,7 +43,7 @@ public class AIServiceImpl implements AIService {
                 : ruleAnalyzer.analyzeImage(memory);
 
         // 更新记忆
-        updateMemoryWithAnalysis(memoryId, result);
+        updateMemoryWithAnalysis(memory, result);
 
         return memoryMapper.selectById(memoryId);
     }
@@ -62,7 +62,7 @@ public class AIServiceImpl implements AIService {
                 : ruleAnalyzer.analyzeText(memory);
 
         // 更新记忆
-        updateMemoryWithAnalysis(memoryId, result);
+        updateMemoryWithAnalysis(memory, result);
 
         return memoryMapper.selectById(memoryId);
     }
@@ -206,14 +206,14 @@ public class AIServiceImpl implements AIService {
     /**
      * 更新记忆的 AI 分析结果
      */
-    private void updateMemoryWithAnalysis(Long memoryId, AnalysisResult result) {
+    private void updateMemoryWithAnalysis(Memory memory, AnalysisResult result) {
         LambdaUpdateWrapper<Memory> wrapper = new LambdaUpdateWrapper<>();
-        wrapper.eq(Memory::getId, memoryId);
+        wrapper.eq(Memory::getId, memory.getId());
 
-        if (result.location != null && !result.location.isEmpty()) {
+        if ((memory.getLocation() == null || memory.getLocation().isBlank()) && result.location != null && !result.location.isEmpty()) {
             wrapper.set(Memory::getLocation, result.location);
         }
-        if (result.emotion != null && !result.emotion.isEmpty()) {
+        if ((memory.getEmotion() == null || memory.getEmotion().isBlank()) && result.emotion != null && !result.emotion.isEmpty()) {
             wrapper.set(Memory::getEmotion, result.emotion);
         }
         if (result.tags != null && !result.tags.isEmpty()) {

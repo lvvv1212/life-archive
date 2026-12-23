@@ -28,6 +28,8 @@ public class StatsServiceImpl implements StatsService {
 
         Map<String, Object> dashboard = new LinkedHashMap<>();
         dashboard.put("totalMemories", all.size());
+        dashboard.put("locationCount", all.stream().map(Memory::getLocation)
+                .filter(s -> s != null && !s.isBlank()).distinct().count());
         dashboard.put("yearlyStats", buildYearlyStats(all));
         dashboard.put("monthlyStats", buildMonthlyStats(all));
         dashboard.put("locationStats", buildLocationStats(all));

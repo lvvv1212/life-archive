@@ -4,3 +4,8 @@
 *.iml
 *.log
 maven-tmp*
+
+data/
+upload/
+target/
+.env

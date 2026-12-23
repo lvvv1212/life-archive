@@ -34,12 +34,12 @@ public class TimelineServiceImpl implements TimelineService {
     @Override
     public List<Map<String, Object>> getTimelineByYear(Long userId, int year) {
         LocalDateTime start = LocalDateTime.of(year, 1, 1, 0, 0);
-        LocalDateTime end = LocalDateTime.of(year, 12, 31, 23, 59);
+        LocalDateTime end = start.plusYears(1);
 
         LambdaQueryWrapper<Memory> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Memory::getUserId, userId)
                 .ge(Memory::getEventTime, start)
-                .le(Memory::getEventTime, end)
+                .lt(Memory::getEventTime, end)
                 .orderByAsc(Memory::getEventTime);
 
         List<Memory> memories = memoryMapper.selectList(wrapper);
@@ -82,9 +82,9 @@ public class TimelineServiceImpl implements TimelineService {
                 event.put("time", eventTime.format(dateFmt));
                 event.put("month", Integer.parseInt(eventTime.format(monthFmt)));
                 event.put("title", memory.getTitle());
-                event.put("description", memory.getDescription() != null
+                event.put("description", memory.getDescription() != null && !memory.getDescription().isBlank()
                         ? memory.getDescription()
-                        : memory.getAiSummary());
+                        : memory.getContent() != null ? memory.getContent() : memory.getAiSummary());
                 event.put("memoryType", memory.getMemoryType());
 
                 // 关联图片

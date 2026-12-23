@@ -11,10 +11,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import org.springframework.util.StringUtils;
+
 import java.io.File;
 import java.io.IOException;
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.UUID;
 
 /**
@@ -30,7 +31,10 @@ public class MemoryServiceImpl implements MemoryService {
     private String uploadPath;
 
     @Override
-    public Memory uploadMemory(Long userId, MultipartFile file, String title, String description, String memoryType, String emotion, String location) {
+    public Memory uploadMemory(Long userId, MultipartFile file, String title, String description, String memoryType, String emotion, String location, LocalDateTime eventTime) {
+        if (file.isEmpty() || !java.util.Set.of("image", "video").contains(getFileType(file.getOriginalFilename()))) {
+            throw new IllegalArgumentException("请选择有效的图片或视频");
+        }
         // 保存文件到本地
         String fileUrl = saveFile(file);
 
@@ -46,37 +50,54 @@ public class MemoryServiceImpl implements MemoryService {
         memory.setMemoryType(memoryType != null ? memoryType : fileType);
         memory.setEmotion(emotion != null ? emotion : "");
         memory.setLocation(location != null ? location : "");
-        memory.setEventTime(LocalDateTime.now());
+        memory.setEventTime(eventTime != null ? eventTime : LocalDateTime.now());
 
-        memoryMapper.insert(memory);
+        try {
+            memoryMapper.insert(memory);
+        } catch (RuntimeException e) {
+            new File(uploadPath, fileUrl.substring("/upload/".length())).delete();
+            throw e;
+        }
         return memory;
     }
 
     @Override
-    public Memory createTextMemory(Long userId, String title, String content, String memoryType) {
+    public Memory createTextMemory(Long userId, String title, String content, String memoryType, String emotion, String location, LocalDateTime eventTime) {
         Memory memory = new Memory();
         memory.setUserId(userId);
         memory.setTitle(title);
+        if (!StringUtils.hasText(title) || !StringUtils.hasText(content)) {
+            throw new IllegalArgumentException("标题和正文不能为空");
+        }
         memory.setContent(content);
+        memory.setEmotion(emotion);
+        memory.setLocation(location);
         memory.setMemoryType(memoryType != null ? memoryType : "diary");
         memory.setFileType("text");
-        memory.setEventTime(LocalDateTime.now());
+        memory.setEventTime(eventTime != null ? eventTime : LocalDateTime.now());
 
         memoryMapper.insert(memory);
         return memory;
     }
 
     @Override
-    public List<Memory> getMemoryList(Long userId, String memoryType, int page, int size) {
+    public Page<Memory> getMemoryList(Long userId, String memoryType, String keyword, int page, int size) {
         LambdaQueryWrapper<Memory> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Memory::getUserId, userId);
         if (memoryType != null && !memoryType.isEmpty()) {
             wrapper.eq(Memory::getMemoryType, memoryType);
         }
-        wrapper.orderByDesc(Memory::getCreatedAt);
-
-        Page<Memory> pageResult = memoryMapper.selectPage(new Page<>(page, size), wrapper);
-        return pageResult.getRecords();
+        if (StringUtils.hasText(keyword)) {
+            String key = keyword.strip();
+            wrapper.and(q -> q.like(Memory::getTitle, key)
+                    .or().like(Memory::getDescription, key)
+                    .or().like(Memory::getContent, key)
+                    .or().like(Memory::getLocation, key)
+                    .or().like(Memory::getEmotion, key)
+                    .or().like(Memory::getTags, key));
+        }
+        wrapper.orderByDesc(Memory::getCreatedAt).orderByDesc(Memory::getId);
+        return memoryMapper.selectPage(new Page<>(Math.max(1, page), Math.clamp(size, 1, 100)), wrapper);
     }
 
     @Override
@@ -152,7 +173,7 @@ public class MemoryServiceImpl implements MemoryService {
         }
         // 删除物理文件
         if (memory.getFileUrl() != null) {
-            File file = new File(uploadPath + memory.getFileUrl().replace("/upload/", ""));
+            File file = new File(uploadPath, memory.getFileUrl().replace("/upload/", ""));
             if (file.exists()) {
                 file.delete();
             }
@@ -183,7 +204,7 @@ public class MemoryServiceImpl implements MemoryService {
         String fileName = UUID.randomUUID().toString() + suffix;
 
         try {
-            File dest = new File(uploadPath + fileName);
+            File dest = new File(dir, fileName).getAbsoluteFile();
             file.transferTo(dest);
             return "/upload/" + fileName;
         } catch (IOException e) {
@@ -198,7 +219,7 @@ public class MemoryServiceImpl implements MemoryService {
         if (fileName == null) return "unknown";
         String lower = fileName.toLowerCase();
         if (lower.matches(".*\\.(jpg|jpeg|png|gif|bmp|webp)$")) return "image";
-        if (lower.matches(".*\\.(mp4|avi|mov|mkv|wmv|flv)$")) return "video";
+        if (lower.matches(".*\\.(mp4|avi|mov|mkv|wmv|flv|webm)$")) return "video";
         if (lower.matches(".*\\.(pdf|doc|docx|txt|md)$")) return "document";
         return "other";
     }

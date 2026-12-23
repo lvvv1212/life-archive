@@ -1,295 +1,242 @@
 <template>
-  <div class="story-page">
-    <!-- 阶段一：选择主题 -->
-    <div v-if="phase === 'select'">
-      <div class="page-header">
-        <h2>AI 回忆文章生成</h2>
-        <p>选择主题，让 AI 为你撰写专属的回忆故事</p>
-      </div>
-
-      <div class="theme-grid">
-        <div v-for="t in themes" :key="t"
-             class="theme-card card-warm"
-             :class="{ active: selected === t }"
-             @click="pickTheme(t)">
-          <div class="th-icon">{{ themeIcon(t) }}</div>
-          <div class="th-name">{{ t }}</div>
-        </div>
-        <div class="theme-card card-warm custom-card"
-             :class="{ active: isCustom }"
-             @click="openCustom">
-          <div class="th-icon">✏️</div>
-          <div class="th-name">自定义</div>
-        </div>
-      </div>
-
-      <div v-if="isCustom" class="custom-row card-warm">
-        <el-input
-          ref="customInputRef"
-          v-model="customText"
-          placeholder="例如：我的考研之路"
-          size="large"
-          @keyup.enter="startGenerate"
-        />
-      </div>
-
-      <div class="gen-row">
-        <el-button
-          class="btn-primary"
-          size="large"
-          :disabled="!hasTheme"
-          :loading="loading"
-          @click="startGenerate"
-        >
-          <el-icon><MagicStick /></el-icon>
-          {{ loading ? 'AI 撰写中...' : '开始生成' }}
-        </el-button>
-        <p class="hint">AI 将分析你的全部记忆数据，可能需要几秒钟</p>
-      </div>
-    </div>
-
-    <!-- 阶段二：展示结果 —— 简洁卡片布局 -->
-    <div v-else class="result-view">
-      <div class="result-actions">
-        <el-button text @click="goBack"><el-icon><ArrowLeft /></el-icon> 返回</el-button>
-        <el-button class="btn-primary" size="small" @click="copyArticle">复制文章</el-button>
-      </div>
-
-      <!-- 文章卡片：扁平单栏，内联样式兜底 -->
-      <div
-        class="card-warm story-card"
-        style="
-          padding: 32px;
-          border-radius: 12px;
-          box-shadow: 0 4px 20px rgba(100,60,30,0.08);
-          background: #FFFBF5;
-        "
-      >
-        <!-- 标题区 -->
-        <div style="margin-bottom:24px;padding-bottom:16px;border-bottom:1px solid rgba(200,160,120,0.18)">
-          <h2 style="font-size:22px;color:#4A3528;margin:0 0 10px;font-family:serif">
-            {{ storyTitle }}
-          </h2>
-          <div style="display:flex;gap:10px;flex-wrap:wrap">
-            <span style="background:#e8f5e9;color:#2e7d32;padding:3px 10px;border-radius:12px;font-size:13px">
-              📊 {{ wordCount }} 字
-            </span>
-            <span style="background:#fff3e0;color:#e65100;padding:3px 10px;border-radius:12px;font-size:13px">
-              📚 参考 {{ memoryCount }} 条记忆
-            </span>
+  <section class="story">
+    <template v-if="!result">
+      <header>
+        <div><h1>{{shelf?'个人书架':'回忆成书'}}</h1><p class="intro">把散落的照片和日记，编成自己的回忆录。</p></div>
+        <button class="shelf-link" @click="$router.push(shelf?'/story':'/shelf')">{{shelf?'＋ 创作新书':'个人书架 · '+books.length}}</button>
+      </header>
+      <section v-if="shelf">
+        
+        <el-button v-if="loadFailed" @click="refresh">重新加载</el-button>
+        <el-empty v-else-if="!books.length" description="还没有保存的回忆录"><el-button class="btn-primary" @click="$router.push('/story')">创作第一本</el-button></el-empty>
+        <div class="shelf">
+          <div v-for="book in books" :key="book.id">
+            <button class="volume" @click="read(book.id)">
+              <small>LifeArchive</small>
+              <b>{{book.title}}</b>
+              <small>{{book.date}}</small>
+            </button>
+            <el-button text @click="remove(book)">删除</el-button>
           </div>
         </div>
-
-        <!-- 正文渲染区：marked 输出 + 内联样式确保可见 -->
-        <div
-          class="story-body"
-          style="color:#4A3528;line-height:2;font-size:15px;word-break:break-word"
-          v-html="renderedHtml"
-        />
+      </section>
+      <template v-else>
+      <div class="modes">
+        <button :disabled="busy" :aria-pressed="!manual" @click="manual=false;empty=false">按主题生成</button>
+        <button :disabled="busy" :aria-pressed="manual" @click="manual=true;empty=false">自己选素材</button>
       </div>
-    </div>
-  </div>
+      <MemoryPicker v-if="manual" v-model="selected"/>
+      <div v-else class="themes">
+        <button v-for="(t,i) in themes" :key="t" :aria-pressed="theme===t" :disabled="busy" @click="theme=t">
+          <span><el-icon><component :is="icons[i]"/></el-icon></span> {{ t }}
+          <el-icon class="tick" v-if="theme===t"><Check/></el-icon>
+        </button>
+      </div>
+      <el-form class="project" label-position="top" @submit.prevent="generate">
+        <el-form-item :label="manual?'书名':'故事主题'">
+          <el-input v-model="theme" :disabled="busy" clearable size="large" maxlength="60" :placeholder="manual?'为这本回忆录取一个名字':'也可以输入自己的主题，比如「厦门」'"/>
+        </el-form-item>
+        <el-button class="btn-primary" size="large" native-type="submit" :disabled="!theme.trim()||(manual&&!selected.length)" :loading="busy">
+          <el-icon><Notebook/></el-icon> {{ busy?'正在整理记忆…':manual?'预览回忆录':'生成故事' }}
+        </el-button>
+      </el-form>
+      <p v-if="manual" class="intro">按发生时间从早到晚编排，仅使用选中的文字和照片，不调用在线模型。</p>
+      <p v-else class="intro">{{demo?'示例模式按关键词选材，用本地模板成文。':'启用在线 AI 时，相关记忆的文字将发送给 DeepSeek。未启用时使用本地模板。'}}</p>
+      <el-empty v-if="empty" description="没有找到相关记忆，换个关键词，或先添加一段经历。"/>
+      </template>
+    </template>
+    <template v-else>
+      <div class="actions">
+        <el-button text :disabled="saving" @click="back"><el-icon><ArrowLeft/></el-icon>{{result.id?'个人书架':'重新选题'}}</el-button>
+        <el-button @click="editing=!editing">{{editing?'完成编辑':'编辑文章'}}</el-button>
+        <el-button @click="copy">复制文章</el-button>
+        <el-button @click="printStory">打印 / 存为 PDF</el-button>
+        <el-button class="btn-primary" :loading="saving" :disabled="!dirty" @click="save">{{!result.id?'保存到书架':dirty?'保存修改':'已保存'}}</el-button>
+      </div>
+      <div v-if="editing" class="editor card-warm">
+        <el-input v-model="result.title" aria-label="书名" maxlength="160" :disabled="saving"/>
+        <el-input v-model="result.content" aria-label="文章正文" type="textarea" :rows="12" maxlength="180000" :disabled="saving"/>
+        <p>下方实时预览。修改仅影响本书，原始记忆保持不变。</p>
+      </div>
+      <article class="card-warm">
+        <div class="imprint">LifeArchive &nbsp; / &nbsp; 个人回忆录</div>
+        <h1>{{result.title}}</h1>
+        <div class="byline">{{result.mode==='ai'?'AI 初稿':result.mode==='manual'?'自主选编':'本地模板整理'}} · {{words}} 字 · {{result.sources.length}} 条关联记忆</div>
+        <div v-if="photos.length" class="album">
+          <div v-for="image in photos" :key="image.id">
+            <ArchiveMedia :id="image.id" :alt="image.title" :src="image.photo"/>
+          </div>
+        </div>
+        <ReadingText :text="result.content.replace(/^# [^\n]*\n/,'')"/>
+        <div v-if="result.sources?.length" class="sources">
+          <h3>原始记忆</h3>
+          <router-link v-for="m in result.sources" :key="m.id" :to="{path:'/memories',query:{id:m.id}}">{{m.title}} ↗</router-link>
+        </div>
+      </article>
+    </template>
+  </section>
 </template>
-
 <script setup lang="ts">
-import { ref, computed, nextTick } from 'vue'
-import { ElMessage } from 'element-plus'
-import { MagicStick, ArrowLeft } from '@element-plus/icons-vue'
-import { marked } from 'marked'
-import { generateStoryApi } from '@/api/story'
-
-// ==================== 主题配置 ====================
-const themes = [
-  '我的大学生活', '我的旅行回忆', '我的成长故事',
-  '我的美食之旅', '珍贵的友情', '我的学习之路',
-]
-const themeIcons: Record<string, string> = {
-  '我的大学生活': '🎓', '我的旅行回忆': '✈️',
-  '我的成长故事': '🌱', '我的美食之旅': '🍜',
-  '珍贵的友情': '💕', '我的学习之路': '📖',
+import {computed,ref,onMounted,onActivated,onDeactivated,onBeforeUnmount} from 'vue'
+import {useRouter} from 'vue-router'
+import ArchiveMedia from '@/components/ArchiveMedia.vue'
+import {ElMessage,ElMessageBox} from 'element-plus'
+import {ArrowLeft,Check,Notebook,School,Guide,Sunny,Food,Connection,Reading} from '@element-plus/icons-vue'
+import MemoryPicker from '@/components/MemoryPicker.vue'
+import type {Memory} from '@/api/memory'
+import {generateStoryApi,listBooks,openBook,saveBook,deleteBook,type Book,type BookSummary} from '@/api/story'
+import {isDemo} from '@/utils/auth'
+import ReadingText from '@/components/ReadingText.vue'
+const icons=[School,Guide,Sunny,Food,Connection,Reading]
+defineProps<{shelf?:boolean}>()
+const router=useRouter()
+const manual=ref(false),editing=ref(false),saving=ref(false)
+const selected=ref<Memory[]>([])
+const books=ref<BookSummary[]>([])
+const loadFailed=ref(false)
+const saved=ref('')
+const result=ref<Book>()
+const signature=computed(()=>JSON.stringify([result.value?.title,result.value?.content]))
+const dirty=computed(()=>!!result.value&&signature.value!==saved.value)
+const words=computed(()=>result.value?.content.replace(/[\s*#]/g,'').length||0)
+async function refresh(){
+  try{books.value=(await listBooks()).data;loadFailed.value=false}
+  catch{loadFailed.value=true}
 }
-
-// ==================== 状态 ====================
-type Phase = 'select' | 'result'
-const phase = ref<Phase>('select')
-const loading = ref(false)
-const selected = ref('')
-const customText = ref('')
-const isCustom = ref(false)
-const customInputRef = ref<any>(null)
-
-const storyTitle = ref('加载中...')
-const rawContent = ref('')
-const wordCount = ref(0)
-const memoryCount = ref(0)
-
-// ==================== 计算属性 ====================
-
-const hasTheme = computed(() => !!(selected.value || customText.value.trim()))
-const activeTheme = computed(() => customText.value.trim() || selected.value || '')
-
-/** 用 marked 渲染 Markdown → HTML */
-const renderedHtml = computed(() => {
-  const text = rawContent.value
-  if (!text || !text.trim()) {
-    return '<p style="color:#999;text-align:center;padding:40px 0">暂无内容</p>'
-  }
-  try {
-    return marked.parse(text, { async: false }) as string
-  } catch (e) {
-    console.error('[Story] marked 渲染失败:', e)
-    const esc = text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
-    return `<pre style="white-space:pre-wrap;line-height:1.8;color:#4A3528">${esc}</pre>`
+function beforeUnload(event:BeforeUnloadEvent){
+  if(dirty.value){event.preventDefault();event.returnValue=true}
+}
+onActivated(refresh)
+onDeactivated(()=>{
+  if(!dirty.value && !saving.value){
+    result.value=undefined
+    editing.value=false
+    saved.value=''
   }
 })
-
-// ==================== 方法 ====================
-
-function themeIcon(t: string): string {
-  return themeIcons[t] || '📝'
+onMounted(()=>{window.addEventListener('beforeunload',beforeUnload)})
+onBeforeUnmount(()=>window.removeEventListener('beforeunload',beforeUnload))
+async function read(id:string){
+  try{
+    result.value=(await openBook(id)).data
+    saved.value=signature.value
+    window.scrollTo(0,0)
+  }catch{refresh()}
 }
-
-function pickTheme(t: string) {
-  selected.value = t
-  isCustom.value = false
-  customText.value = ''
+async function remove(book:BookSummary){
+  try{
+    await ElMessageBox.confirm('确定删除「'+book.title+'」？原始记忆将保留。','删除回忆录',{confirmButtonText:'删除',cancelButtonText:'取消'})
+    await deleteBook(book.id)
+    await refresh()
+  }catch{ /* 取消或由请求层提示 */ }
 }
-
-function openCustom() {
-  selected.value = ''
-  isCustom.value = true
-  nextTick(() => customInputRef.value?.focus())
-}
-
-function goBack() {
-  phase.value = 'select'
-}
-
-async function startGenerate() {
-  const theme = activeTheme.value
-  if (!theme) {
-    ElMessage.warning('请先选择或输入一个主题')
-    return
+async function back(){
+  if(dirty.value){
+    try{await ElMessageBox.confirm('当前内容尚未保存，确定离开吗？','放弃修改',{confirmButtonText:'放弃',cancelButtonText:'继续编辑'})}
+    catch{return}
   }
-  loading.value = true
-  try {
-    const res: any = await generateStoryApi(theme)
-    console.log('[Story] API 返回:', JSON.stringify(res).substring(0, 300))
-
-    if (!res) throw new Error('服务器无响应')
-    if (res.code !== undefined && res.code !== 200 && res.code !== 0) {
-      throw new Error(res.message || `服务器错误(${res.code})`)
-    }
-    const data = res.data
-    if (!data) throw new Error('服务器未返回文章数据')
-
-    // 赋值
-    storyTitle.value = data.title || `《${theme}》`
-    rawContent.value = data.content || ''
-    wordCount.value = data.wordCount || 0
-    memoryCount.value = data.memoryCount || 0
-
-    // 切页
-    phase.value = 'result'
-    ElMessage.success('生成完成！')
-  } catch (e: any) {
-    console.error('[Story] 失败:', e)
-    ElMessage.error(e?.message || e?.response?.data?.message || '生成失败，请重试')
-  } finally {
-    loading.value = false
+  if(result.value?.id)void router.push('/shelf')
+  result.value=undefined
+  editing.value=false
+  saved.value=''
+}
+async function save(){
+  const book=result.value
+  if(!book||saving.value)return
+  if(!book.title.trim()||!book.content.trim()){ElMessage.warning('请填写书名和正文');return}
+  saving.value=true
+  try{
+    book.id=(await saveBook(book)).data.id
+    saved.value=signature.value
+    editing.value=false
+    ElMessage.success(demo?'已保存到示例书架，退出体验后重置':'已保存到我的书架')
+    await refresh()
+  }catch{ /* 保留原稿 */ }
+  finally{saving.value=false}
+}
+function compose():Book{
+  const time=(m:Memory)=>m.eventTime||m.createdAt
+  const rows=[...selected.value].sort((a,b)=>time(a).localeCompare(time(b)))
+  return {
+    title:theme.value.trim(),mode:'manual',
+    content:rows.map(m=>['## '+time(m).slice(0,10)+'  '+(m.location||''),'**'+m.title+'**',m.content||m.description||''].join('\n\n')).join('\n\n'),
+    sources:rows.map(m=>({id:m.id,title:m.title,photo:m.fileType==='image'?m.fileUrl:undefined}))
   }
 }
+const demo=isDemo()
+const themes=['我的大学生活','我的旅行回忆','我的成长故事','我的美食之旅','珍贵的友情','我的学习之路']
+const theme=ref('')
+const busy=ref(false)
+const empty=ref(false)
 
-function copyArticle() {
-  const text = rawContent.value
-  if (!text) { ElMessage.warning('没有可复制的内容'); return }
-  navigator.clipboard.writeText(text)
-    .then(() => ElMessage.success('已复制到剪贴板'))
-    .catch(() => {
-      const ta = document.createElement('textarea')
-      ta.value = text; document.body.appendChild(ta)
-      ta.select(); document.execCommand('copy')
-      document.body.removeChild(ta)
-      ElMessage.success('已复制到剪贴板')
-    })
+const photos=computed(()=>result.value?.sources?.filter(s=>s.photo).slice(0,3) || [])
+async function generate(){
+  if(busy.value||!theme.value.trim()) return
+  busy.value=true
+  empty.value=false
+  try{
+    const data:Book=manual.value?compose():(await generateStoryApi(theme.value.trim())).data
+    if(!data.sources.length || !data.content?.trim()) empty.value=true
+    else {result.value=data;window.scrollTo(0,0)}
+  } catch { /* 请求层提示 */ }
+  finally{busy.value=false}
 }
+async function copy(){
+  if(!result.value) return
+  try{
+    await navigator.clipboard.writeText(result.value.title+'\n\n'+result.value.content)
+    ElMessage.success('已复制')
+  }catch{ElMessage.warning('浏览器未允许复制，请手动选中正文复制')}
+}
+function printStory(){ window.print() }
 </script>
-
 <style scoped>
-.story-page { max-width: 900px; margin: 0 auto; }
-.page-header { margin-bottom: 20px; }
-.page-header h2 {
-  font-family: var(--font-display); font-size: 20px;
-  font-weight: 700; color: var(--text-primary); margin-bottom: 4px;
+.story{max-width:820px;margin:10px auto}
+h1{font:700 30px/1.5 var(--font-display)}
+.intro{color:var(--text-secondary);margin:12px 0 24px;line-height:1.8}
+.themes{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:32px}
+.themes button{text-align:left;background:#fffdf8;border:1px solid var(--line);border-radius:12px;padding:24px;color:inherit;font:600 18px var(--font-display);position:relative}
+.themes button span{display:block;font:italic 21px Georgia;color:var(--color-primary);margin-bottom:30px}
+.themes button:hover,.themes button[aria-pressed=true]{border-color:var(--color-primary);background:#fbefe3}
+.themes .tick{position:absolute;right:16px;top:24px;color:var(--color-primary)}
+.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:18px}
+.actions .el-button{margin:0}
+.actions .el-button:first-child{margin-right:auto}
+article{padding:clamp(20px,5vw,70px);overflow-wrap:anywhere;font:17px/2 var(--font-display)}
+.album{display:flex;gap:12px;margin-bottom:28px;break-inside:avoid}
+.album>div{flex:1;min-width:0;height:clamp(135px,16vw,208px)}
+.album :deep(img){width:100%;height:100%;object-fit:cover;object-position:50% 54%;border-radius:5px}
+.imprint{color:var(--color-primary);font:italic 15px Georgia;margin-bottom:32px}
+.byline,.sources{font:14px/1.9 var(--font-body);color:var(--text-secondary)}
+.byline{padding:16px 0 20px;border-bottom:1px solid var(--line);margin-bottom:24px}
+.sources{border-top:1px solid var(--line);padding-top:20px;margin-top:32px}
+.sources a{display:inline-block;color:var(--color-primary);margin:8px 24px 0 0}
+@media(max-width:650px){.themes{grid-template-columns:1fr 1fr;gap:10px}.themes button{font-size:16px;padding:16px}.themes button span{margin-bottom:16px}}
+header,.modes{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{margin-bottom:24px}
+header .intro{margin:5px 0}
+.shelf-link,.modes button{background:none;border:0;color:var(--text-secondary);padding:12px 0}
+.shelf-link{color:var(--color-primary);font-weight:600}
+.modes{justify-content:start;gap:28px;border-bottom:1px solid var(--line);margin-bottom:22px}
+.modes [aria-pressed=true]{color:var(--color-primary);box-shadow:0 2px var(--color-primary);font-weight:bold}
+.project{margin-top:24px}
+.themes button span{margin:0 0 22px;font-size:26px}
+.themes button:nth-child(3n+2) span{color:#456756}
+.themes button:nth-child(3n) span{color:#986b24}
+.editor{padding:22px;margin-bottom:20px;display:grid;gap:15px;color:var(--text-secondary)}
+.shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(185px,1fr));gap:22px;margin-top:24px}
+.volume{display:flex;flex-direction:column;align-items:flex-start;gap:18px;background:#32564e;color:#fff6df;padding:22px 18px 20px 28px;box-shadow:inset 8px 0 #0002,inset 10px 0 #fff2,0 6px 12px #342a191a;border:none;border-radius:3px 10px 10px 3px;width:100%;min-height:220px;text-align:left;font:20px/1.5 var(--font-display)}
+.shelf>div:nth-child(3n+2) .volume{background:#944927}
+.shelf>div:nth-child(3n) .volume{background:#42516a}
+.volume b{overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.volume small{font:italic 14px Georgia;color:#efdbb6}
+.volume small:last-child{margin-top:auto}
+.volume:hover{transform:translateY(-3px)}
+@media(max-width:650px){.shelf{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.volume{font-size:16px;padding:18px 12px 18px 20px;min-height:190px}}
+@media print{
+  .editor{display:none}
+  .actions,.sources{display:none}
+  article{background:white;box-shadow:none;border:0;padding:0}
+  .story{max-width:none}
 }
-.page-header p { color: var(--text-muted); font-size: 13px; }
-
-.theme-grid {
-  display: grid; grid-template-columns: repeat(3, 1fr);
-  gap: 12px; margin-bottom: 20px;
-}
-.theme-card {
-  cursor: pointer; text-align: center; padding: 24px 12px;
-  border: 2px solid transparent; transition: all .25s;
-  border-radius: var(--radius-md);
-}
-.theme-card:hover { transform: translateY(-2px); }
-.theme-card.active {
-  border-color: var(--color-primary);
-  background: rgba(232,137,75,0.04);
-}
-.th-icon { font-size: 32px; margin-bottom: 8px; }
-.th-name { font-size: 14px; font-weight: 600; color: var(--text-primary); }
-.custom-card {
-  border-style: dashed; border-color: rgba(200,160,120,0.25);
-}
-.custom-row { padding: 16px; margin-bottom: 20px; border-radius: var(--radius-md); }
-
-.gen-row { text-align: center; padding: 20px 0; }
-.gen-row .hint { color: var(--text-muted); font-size: 12px; margin-top: 10px; }
-
-.result-view { min-height: 200px; }
-.result-actions { display: flex; gap: 8px; margin-bottom: 14px; }
-
-/* ====== Markdown 正文样式 ====== */
-.story-body :deep(h1) {
-  font-family: serif; font-size: 22px; color: #4A3528;
-  text-align: center; margin: 28px 0 16px;
-}
-.story-body :deep(h2) {
-  font-family: serif; font-size: 19px; color: #c97830;
-  margin: 28px 0 14px; padding-bottom: 8px;
-  border-bottom: 2px solid rgba(200,160,120,0.2);
-}
-.story-body :deep(h3) {
-  font-family: serif; font-size: 16px; color: #4A3528;
-  margin: 18px 0 8px;
-}
-.story-body :deep(p) {
-  line-height: 2; color: #4A3528; text-indent: 2em; margin: 6px 0;
-}
-.story-body :deep(blockquote) {
-  border-left: 4px solid #c97830; padding: 8px 16px;
-  margin: 12px 0; background: rgba(232,137,75,0.03);
-  color: #7a6b5d; font-style: italic;
-}
-.story-body :deep(hr) {
-  border: none; border-top: 1px dashed rgba(200,160,120,0.25);
-  margin: 24px 0;
-}
-.story-body :deep(strong) { color: #b85c00; }
-.story-body :deep(em) { color: #7a6b5d; }
-.story-body :deep(ul), .story-body :deep(ol) {
-  padding-left: 1.8em; margin: 8px 0; line-height: 2;
-}
-.story-body :deep(li) { color: #4A3528; margin: 2px 0; }
-.story-body :deep(code) {
-  background: rgba(200,160,120,0.1); padding: 2px 6px;
-  border-radius: 3px; font-size: 0.9em;
-}
-.story-body :deep(pre) {
-  background: rgba(200,160,120,0.06); padding: 16px;
-  border-radius: 6px; overflow-x: auto; margin: 12px 0;
-}
-.story-body :deep(pre code) { background: none; padding: 0; }
 </style>

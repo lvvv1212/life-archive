@@ -5,14 +5,26 @@
 
 :root {
   /* ── 主色调：暖琥珀 + 奶油底 ── */
-  --color-primary:       #E8894B;
-  --color-primary-light: #F0A76B;
-  --color-primary-dark:  #C56E38;
-  --color-accent:        #D4956B;
-  --color-accent-soft:   #E8C9A8;
+  --color-primary: #ba502a;
+  --color-primary-light: #da8258;
+  --color-primary-dark: #9e401d;
+  --color-accent: #cc6334;
+  --color-accent-soft: #ecc6ab;
+  --line: #e7e1d8;
+  --el-color-primary: var(--color-primary);
+  --el-color-primary-light-3: #cd7857;
+  --el-color-primary-light-5: #dea189;
+  --el-color-primary-light-7: #f0cbb7;
+  --el-color-primary-light-8: #f2d8c8;
+  --el-color-primary-light-9: #fcf0e6;
+  --el-color-primary-dark-2: #933e20;
+  --el-border-color: #ded8ce;
+  --el-text-color-placeholder: #8d8c86;
+  --el-border-radius-base: 8px;
+  --el-font-family: var(--font-body);
 
   /* ── 背景：不同层次的暖白纸色 ── */
-  --bg-base:      #FFF8F0;
+  --bg-base:      #faf8f3;
   --bg-cream:     #FFFDF9;
   --bg-warm:      #FFF5EB;
   --bg-paper:     #FDF6EC;
@@ -26,11 +38,11 @@
   --sidebar-active:#E8894B;
 
   /* ── 文字色 ── */
-  --text-primary:   #4A3528;
-  --text-secondary: #8B7355;
-  --text-muted:     #B8A088;
+  --text-primary:   #342e27;
+  --text-secondary: #72695f;
+  --text-muted:     #827769;
   --text-white:     #FFFFFF;
-  --text-ink:       #3C2A1E;
+  --text-ink:       #282521;
 
   /* ── 圆角：柔和但不过度 ── */
   --radius-sm:  6px;
@@ -46,7 +58,7 @@
   --shadow-polaroid: 0 3px 12px rgba(100, 60, 30, 0.08), 0 1px 3px rgba(0,0,0,0.04);
 
   /* ── 渐变：暖色系 ── */
-  --gradient-warm:   linear-gradient(135deg, #E8894B 0%, #D4956B 100%);
+  --gradient-warm:   var(--color-primary);
   --gradient-sunset: linear-gradient(135deg, #E8894B 0%, #C56E38 50%, #D4956B 100%);
   --gradient-soft:   linear-gradient(135deg, #F0A76B 0%, #E8C9A8 100%);
   --gradient-hero:   linear-gradient(135deg, #FFF5EB 0%, #FDE8D0 40%, #FFF0E5 100%);
@@ -57,7 +69,7 @@
   --transition-slow: 500ms ease-out;
 
   /* ── 字体 ── */
-  --font-display: 'Noto Serif SC', 'STSong', 'SimSun', 'Songti SC', serif;
+  --font-display: Georgia, 'Songti SC', 'STSong', 'SimSun', serif;
   --font-body:    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --font-hand:    'ZCOOL KuaiLe', 'KaiTi', 'STKaiti', cursive;
 }
@@ -159,7 +171,7 @@ body {
   box-shadow: 0 3px 12px rgba(232, 137, 75, 0.3) !important;
 }
 .btn-primary:hover {
-  transform: translateY(-1px);
+  background:var(--color-primary-dark) !important; transform: translateY(-1px);
   box-shadow: 0 5px 18px rgba(232, 137, 75, 0.4) !important;
 }
 .btn-primary:active {
@@ -199,3 +211,16 @@ body {
 .orb-1 { width: 240px; height: 240px; background: #E8894B; top: -60px; left: -40px; }
 .orb-2 { width: 200px; height: 200px; background: #D4956B; bottom: -40px; right: -30px; }
 .orb-3 { width: 140px; height: 140px; background: #F0A76B; top: 40%; left: 55%; }
+button, input, textarea { font:inherit }
+button { cursor:pointer }
+a { color:inherit; text-decoration:none }
+button:focus-visible, a:focus-visible, [role="button"]:focus-visible { outline:3px solid #bf6339;outline-offset:3px }
+.el-dialog,.el-message-box{max-width:calc(100vw - 28px);overflow-wrap:anywhere;--el-dialog-border-radius:16px}
+.el-dialog{--el-dialog-padding-primary:22px}
+.el-message{max-width:96vw}
+.page-header h2{font-size:26px!important}
+.page-header p{margin-top:6px}
+@media(prefers-reduced-motion:reduce){
+  *,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+  .polaroid-in,.stagger-in>*{opacity:1!important}
+}

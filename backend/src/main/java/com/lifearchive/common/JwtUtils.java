@@ -23,10 +23,12 @@ public class JwtUtils {
     @Value("${app.jwt.expiration}")
     private long expiration;
 
+    private final SecretKey temporaryKey = Jwts.SIG.HS256.key().build();
+
     private SecretKey getSigningKey() {
         byte[] keyBytes = secret.getBytes(StandardCharsets.UTF_8);
         // 确保密钥长度 ≥256 bits (32 bytes) for HS256
-        return Keys.hmacShaKeyFor(keyBytes.length >= 32 ? keyBytes : new byte[32]);
+        return keyBytes.length >= 32 ? Keys.hmacShaKeyFor(keyBytes) : temporaryKey;
     }
 
     /**

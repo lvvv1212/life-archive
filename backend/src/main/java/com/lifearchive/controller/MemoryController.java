@@ -9,7 +9,15 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.HashMap;
-import java.util.List;
+import java.time.LocalDateTime;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.http.CacheControl;
+import org.springframework.http.MediaType;
+import org.springframework.http.MediaTypeFactory;
+import org.springframework.http.ResponseEntity;
 import java.util.Map;
 
 /**
@@ -22,6 +30,31 @@ public class MemoryController {
     @Autowired
     private MemoryService memoryService;
 
+    @Value("${app.upload.path}")
+    private String uploadPath;
+
+    @GetMapping("/{id}/media")
+    public ResponseEntity<FileSystemResource> media(@PathVariable Long id, HttpServletRequest request) {
+        Memory memory = memoryService.getMemoryById(id);
+        if (memory == null || !memory.getUserId().equals(request.getAttribute("userId"))
+                || memory.getFileUrl() == null || !memory.getFileUrl().startsWith("/upload/")) {
+            return ResponseEntity.notFound().build();
+        }
+        Path root = Path.of(uploadPath).toAbsolutePath().normalize();
+        Path file = root.resolve(memory.getFileUrl().substring("/upload/".length())).normalize();
+        if (!root.equals(file.getParent()) || !Files.isRegularFile(file) || Files.isSymbolicLink(file)) {
+            return ResponseEntity.notFound().build();
+        }
+        FileSystemResource resource = new FileSystemResource(file);
+        MediaType type = MediaTypeFactory.getMediaType(resource)
+                .filter(t -> "image".equals(t.getType()) || "video".equals(t.getType()))
+                .orElse(MediaType.APPLICATION_OCTET_STREAM);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header("X-Content-Type-Options", "nosniff")
+                .header("Content-Security-Policy", "default-src 'none'; sandbox")
+                .contentType(type).body(resource);
+    }
+
     /**
      * 上传记忆（图片/视频）
      */
@@ -33,10 +66,11 @@ public class MemoryController {
             @RequestParam(value = "memoryType", required = false) String memoryType,
             @RequestParam(value = "emotion", required = false) String emotion,
             @RequestParam(value = "location", required = false) String location,
+            @RequestParam(value = "eventTime", required = false) LocalDateTime eventTime,
             HttpServletRequest request) {
         Long userId = (Long) request.getAttribute("userId");
 
-        Memory memory = memoryService.uploadMemory(userId, file, title, description, memoryType, emotion, location);
+        Memory memory = memoryService.uploadMemory(userId, file, title, description, memoryType, emotion, location, eventTime);
 
         Map<String, Object> data = new HashMap<>();
         data.put("id", memory.getId());
@@ -45,6 +79,7 @@ public class MemoryController {
         data.put("fileType", memory.getFileType());
         data.put("emotion", memory.getEmotion());
         data.put("location", memory.getLocation());
+        data.put("eventTime", memory.getEventTime());
         data.put("createdAt", memory.getCreatedAt());
         return Result.success("上传成功", data);
     }
@@ -61,7 +96,10 @@ public class MemoryController {
                 userId,
                 body.get("title"),
                 body.get("content"),
-                body.get("memoryType")
+                body.get("memoryType"),
+                body.get("emotion"),
+                body.get("location"),
+                body.get("eventTime") == null ? null : LocalDateTime.parse(body.get("eventTime"))
         );
         return Result.success("创建成功", memory);
     }
@@ -70,15 +108,20 @@ public class MemoryController {
      * 获取记忆列表
      */
     @GetMapping("/list")
-    public Result<List<Memory>> list(
+    public Result<?> list(
+            @RequestParam(value = "keyword", required = false) String keyword,
+            @RequestParam(value = "withTotal", defaultValue = "false") boolean withTotal,
             @RequestParam(value = "memoryType", required = false) String memoryType,
             @RequestParam(value = "page", defaultValue = "1") int page,
             @RequestParam(value = "size", defaultValue = "12") int size,
             HttpServletRequest request) {
         Long userId = (Long) request.getAttribute("userId");
 
-        List<Memory> list = memoryService.getMemoryList(userId, memoryType, page, size);
-        return Result.success(list);
+        var result = memoryService.getMemoryList(userId, memoryType, keyword, page, size);
+        if (withTotal) {
+            return Result.success(Map.of("items", result.getRecords(), "total", result.getTotal()));
+        }
+        return Result.success(result.getRecords());
     }
 
     /**
@@ -133,8 +176,7 @@ public class MemoryController {
                     updateData.setEventTime(java.time.LocalDateTime.parse(timeStr,
                             java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")));
                 } catch (Exception e) {
-                    // 日期解析失败不阻断整个更新，跳过该字段
-                    System.err.println("[MemoryController] eventTime 解析失败: " + timeStr + " - " + e.getMessage());
+                    return Result.error("记忆时间格式错误");
                 }
             }
         }

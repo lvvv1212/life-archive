@@ -1,5 +1,6 @@
 <template>
-  <div class="stats-page grain-overlay" v-loading="loading">
+  <div class="stats-page" v-loading="loading">
+    <h2 style="margin-bottom:24px">数据分析</h2>
     <!-- ── 概览卡片：拍立得风格 ── -->
     <div class="polaroid-row stagger-in">
       <div
@@ -18,7 +19,7 @@
 
     <!-- ── 第一行：年度趋势 + 情绪分布（唱盘图） ── -->
     <el-row :gutter="16" class="chart-row">
-      <el-col :span="14">
+      <el-col :xs="24" :sm="14">
         <div class="chart-card card-warm">
           <div class="chart-hd">
             <span class="chart-hd-icon">📊</span>
@@ -28,7 +29,7 @@
           <div ref="c1" class="chart-box"></div>
         </div>
       </el-col>
-      <el-col :span="10">
+      <el-col :xs="24" :sm="10">
         <div class="chart-card card-warm vinyl-card">
           <div class="chart-hd">
             <span class="chart-hd-icon">😊</span>
@@ -42,7 +43,7 @@
 
     <!-- ── 第二行：月度活跃度 + 地点分布 ── -->
     <el-row :gutter="16" class="chart-row">
-      <el-col :span="14">
+      <el-col :xs="24" :sm="14">
         <div class="chart-card card-warm">
           <div class="chart-hd">
             <span class="chart-hd-icon">🗓️</span>
@@ -52,7 +53,7 @@
           <div ref="c3" class="chart-box"></div>
         </div>
       </el-col>
-      <el-col :span="10">
+      <el-col :xs="24" :sm="10">
         <div class="chart-card card-warm">
           <div class="chart-hd">
             <span class="chart-hd-icon">🗺️</span>
@@ -66,7 +67,7 @@
 
     <!-- ── 第三行：类型分布 + 最近记忆 ── -->
     <el-row :gutter="16" class="chart-row">
-      <el-col :span="10">
+      <el-col :xs="24" :sm="10">
         <div class="chart-card card-warm">
           <div class="chart-hd">
             <span class="chart-hd-icon">🏷️</span>
@@ -76,7 +77,7 @@
           <div ref="c5" class="chart-box"></div>
         </div>
       </el-col>
-      <el-col :span="14">
+      <el-col :xs="24" :sm="14">
         <div class="chart-card card-warm">
           <div class="chart-hd">
             <span class="chart-hd-icon">🕐</span>
@@ -112,9 +113,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, nextTick, computed } from 'vue'
+import { ref, onMounted, onBeforeUnmount, nextTick, computed } from 'vue'
 import { ElMessage } from 'element-plus'
-import * as echarts from 'echarts'
+import * as echarts from 'echarts/core'
+import { BarChart, LineChart, PieChart } from 'echarts/charts'
+import { GraphicComponent, GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
+echarts.use([BarChart,LineChart,PieChart,GraphicComponent,GridComponent,LegendComponent,TooltipComponent,CanvasRenderer])
 import { getDashboardApi } from '@/api/stats'
 
 const d = ref<any>({
@@ -135,7 +140,7 @@ const c5 = ref<HTMLElement>()
 
 const ovCards = computed(() => [
   { icon: '📚', bg: 'rgba(232,137,75,0.08)', value: d.value.totalMemories || 0, label: '记忆总数' },
-  { icon: '📍', bg: 'rgba(212,149,107,0.08)', value: (d.value.locationStats || []).length, label: '涉及地点' },
+  { icon: '📍', bg: 'rgba(212,149,107,0.08)', value: d.value.locationCount ?? (d.value.locationStats || []).length, label: '涉及地点' },
   { icon: '📅', bg: 'rgba(240,167,107,0.08)', value: (d.value.yearlyStats || []).length, label: '跨越年度' },
   { icon: '📈', bg: 'rgba(232,201,168,0.10)', value: (d.value.monthlyStats || []).length, label: '活跃月份' },
 ])
@@ -300,7 +305,6 @@ const renderEmotionVinyl = () => {
         type: 'pie',
         radius: ['38%', '70%'],
         center: ['50%', '42%'],
-        roseType: 'area',
         itemStyle: {
           borderRadius: 4,
           borderColor: '#FFFDF9',
@@ -485,11 +489,20 @@ const renderTypeDonut = () => {
   })
 }
 
+const charts:echarts.ECharts[]=[]
+const observer=new ResizeObserver(()=>charts.forEach(chart=>chart.resize()))
+onBeforeUnmount(()=>{
+  observer.disconnect()
+  charts.forEach(chart=>chart.dispose())
+})
 const makeChart = (el: any, opt: any) => {
   if (!el) return
   const c = echarts.init(el)
+  opt.tooltip.renderMode = "richText"
+  opt.animation = !window.matchMedia('(prefers-reduced-motion: reduce)').matches
   c.setOption(opt)
-  window.addEventListener('resize', () => c.resize())
+  charts.push(c)
+  observer.observe(el)
 }
 
 const tl = (t: string) =>
@@ -503,12 +516,13 @@ const tl = (t: string) =>
       daily: '日常',
       note: '笔记',
       thought: '感悟',
+      party: '聚会',
     } as any
   )[t] || t
 
 const tagType = (t: string) => {
   const m: any = { photo: 'warning', video: 'danger', diary: '', travel: 'success', study: 'info', daily: '', note: '', thought: 'info' }
-  return m[t] || ''
+  return m[t] || 'info'
 }
 </script>
 
@@ -711,4 +725,5 @@ const tagType = (t: string) => {
     grid-template-columns: 1fr;
   }
 }
+@media(max-width:767px){.chart-card{margin-bottom:14px}.polaroid-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>

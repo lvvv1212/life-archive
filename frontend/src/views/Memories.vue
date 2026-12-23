@@ -1,11 +1,13 @@
 <template>
   <div class="memories-page">
+    <h2>记忆库</h2>
     <div class="filter-bar card-warm">
-      <el-select v-model="filterType" placeholder="全部类型" clearable @change="fetchList" style="width:140px">
+      <el-select v-model="filterType" placeholder="全部类型" clearable @change="search" style="width:140px">
         <el-option v-for="o in typeOptions" :key="o.value" :label="o.label" :value="o.value" />
       </el-select>
-      <el-input v-model="searchKey" placeholder="搜索记忆..." :prefix-icon="Search" @keyup.enter="fetchList" style="width:220px" />
-      <span class="total-text">共 {{ memories.length }} 条</span>
+      <el-input v-model="searchKey" clearable placeholder="搜索标题、正文、地点或心情" :prefix-icon="Search" @keyup.enter="search" @clear="search" class="search-input" />
+      <el-button @click="search">搜索</el-button>
+      <span class="total-text">共 {{ total }} 条</span>
       <el-button class="btn-primary" @click="$router.push('/upload')">
         <el-icon><Plus /></el-icon> 新增
       </el-button>
@@ -13,12 +15,15 @@
 
     <div class="memory-grid-wrap">
       <div class="memory-grid" v-show="!loading">
-        <el-empty v-if="!memories.length" description="还没有记忆，快去添加吧！" />
-      <div v-for="(item, i) in memories" :key="item.id" class="memory-card card-polaroid polaroid-in" v-tilt
-        :style="{ '--tilt': (i % 3 - 1) * 1.2 + 'deg', animationDelay: (i * 0.06) + 's' }"
+        <el-empty v-if="!memories.length" :description="failed?'加载失败':keyword||filterType?'没有符合条件的记忆':'还没有记忆，快去添加吧！'">
+          <el-button v-if="failed" @click="fetchList">重试</el-button>
+          <el-button v-else-if="keyword||filterType" @click="filterType='';searchKey='';search()">清空筛选</el-button>
+        </el-empty>
+      <div v-for="item in memories" :key="item.id" class="memory-card card-polaroid" role="button" tabindex="0"
+        @keydown.enter.self="showDetail(item)" @keydown.space.self.prevent="showDetail(item)"
         @click="showDetail(item)">
         <div class="mc-img-wrap" v-if="item.fileType==='image'">
-          <img :src="item.fileUrl" :alt="item.title" class="polaroid-img" />
+          <ArchiveMedia :id="item.id" :src="item.fileUrl" :alt="item.title" class="polaroid-img" />
         </div>
         <div class="mc-img-wrap mc-video-placeholder" v-else-if="item.fileType==='video'">
           <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="1.5"><polygon points="5 3 19 12 5 21 5 3"/></svg>
@@ -28,7 +33,7 @@
           <div class="diary-paper">
             <div class="diary-header">
               <span class="diary-icon">📖</span>
-              <span class="diary-date">{{ fmt(item.createdAt || item.eventTime) }}</span>
+              <span class="diary-date">{{ fmt(item.eventTime || item.createdAt) }}</span>
             </div>
             <div class="diary-lines">
               <span class="diary-line" />
@@ -46,21 +51,25 @@
         <div class="polaroid-caption">{{ item.title }}</div>
         <div class="mc-meta">
           <el-tag size="small" :type="typeColor(item.memoryType)">{{ typeLabel(item.memoryType) }}</el-tag>
-          <span class="mc-date">{{ fmt(item.createdAt || item.eventTime) }}</span>
+          <span class="mc-date">{{ fmt(item.eventTime || item.createdAt) }}</span>
         </div>
         <div class="mc-actions" @click.stop>
-          <el-button size="small" type="danger" @click="del(item)"><el-icon><Delete /></el-icon></el-button>
+          <el-button size="small" type="danger" aria-label="删除记忆" @click="del(item)"><el-icon><Delete /></el-icon></el-button>
         </div>
       </div>
       </div>
       <DevelopingOverlay v-if="loading" text="正在冲洗记忆…" />
     </div>
 
-    <el-dialog v-model="dlg" :title="editing ? '编辑记忆' : (cur?.title || '记忆详情')" width="580px" class="warm-dialog" @close="editing=false">
+    <el-pagination v-if="total>size" v-model:current-page="page" :page-size="size" :total="total"
+      :pager-count="5" layout="prev, pager, next" @current-change="fetchList"/>
+    <el-dialog v-model="dlg" destroy-on-close :title="editing ? '编辑记忆' : (cur?.title || '记忆详情')" width="580px" class="warm-dialog" @close="closeDetail">
       <div v-if="cur">
         <!-- 查看模式 -->
         <template v-if="!editing">
-          <div v-if="cur.fileType==='image'" class="dlg-img"><img :src="cur.fileUrl" /></div>
+          <CreateCard :item="cur" style="margin-bottom:12px;color:var(--color-primary)"/>
+          <div v-if="cur.fileType==='image'" class="dlg-img"><ArchiveMedia :id="cur.id" :src="cur.fileUrl" :alt="cur.title"/></div>
+          <ArchiveMedia v-if="cur.fileType==='video'" video :id="cur.id" :src="cur.fileUrl" :alt="cur.title"/>
           <div v-if="cur.content" class="dlg-content-block">
             <h4>📖 日记内容</h4>
             <div class="content-paper">{{ cur.content }}</div>
@@ -92,17 +101,18 @@
               <p class="info-desc">{{ cur.description }}</p>
             </div>
           </div>
-          <!-- AI 分析（有则展示） -->
+          <!-- 记忆分析（有则展示） -->
           <div v-if="cur.aiSummary" class="ai-box">
-            <h4>AI 分析</h4>
+            <h4>记忆分析</h4>
             <p>{{ cur.aiSummary }}</p>
             <div class="ai-tags">
               <el-tag v-for="t in parseTags(cur.tags)" :key="t" effect="plain">{{ t }}</el-tag>
             </div>
           </div>
+          <p class="analysis-note">{{ demo?'示例模式从文字中提取摘要和标签。':'分析依据标题与文字内容。启用在线 AI 时，相关文字会发送给 DeepSeek。' }}</p>
           <div class="dlg-footer">
             <el-button size="small" :loading="analyzing" @click="handleAnalyze">
-              <el-icon><MagicStick /></el-icon> AI 分析
+              <el-icon><MagicStick /></el-icon> 记忆分析
             </el-button>
             <el-button class="btn-primary" size="small" @click="startEdit"><el-icon><Edit /></el-icon> 编辑</el-button>
           </div>
@@ -161,17 +171,22 @@
 
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
+import {useRoute,useRouter} from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Plus, Delete, Edit, MagicStick } from '@element-plus/icons-vue'
-import { getMemoryListApi, deleteMemoryApi, updateMemoryApi } from '@/api/memory'
+import { getMemoryDetailApi, getMemoryListApi, deleteMemoryApi, updateMemoryApi } from '@/api/memory'
 import { analyzeMemoryApi } from '@/api/ai'
 import DevelopingOverlay from '@/components/DevelopingOverlay.vue'
 
-interface M { id:number;title:string;description:string;content:string;fileUrl:string;fileType:string;memoryType:string;location:string;emotion:string;tags:string;aiSummary:string;createdAt:string;eventTime:string }
+import type {Memory as M} from '@/api/memory'
+import CreateCard from '@/components/Postcard.vue'
+import ArchiveMedia from '@/components/ArchiveMedia.vue'
+import {isDemo} from '@/utils/auth'
+const demo=isDemo()
 
 const typeOptions = [
   {label:'全部',value:''},{label:'照片',value:'photo'},{label:'视频',value:'video'},
-  {label:'日记',value:'diary'},{label:'旅行',value:'travel'},{label:'学习',value:'study'},{label:'日常',value:'daily'},
+  {label:'日记',value:'diary'},{label:'笔记',value:'note'},{label:'感悟',value:'thought'},{label:'聚会',value:'party'},{label:'旅行',value:'travel'},{label:'学习',value:'study'},{label:'日常',value:'daily'},
 ]
 const emotions = [
   { value: '开心', label: '开心', icon: '😊' },
@@ -185,7 +200,18 @@ const emotions = [
 const memories = ref<M[]>([])
 const loading = ref(false)
 const filterType=ref('')
-const searchKey=ref('')
+const route=useRoute()
+const router=useRouter()
+function closeDetail(){
+  editing.value=false
+  if(route.query.id) router.replace({path:route.path,query:{...route.query,id:undefined}})
+}
+const searchKey=ref(String(route.query.q || ''))
+const keyword=ref(searchKey.value)
+const page=ref(1)
+const size=12
+const total=ref(0)
+const failed=ref(false)
 const dlg=ref(false)
 const cur=ref<M|null>(null)
 const editing=ref(false)
@@ -196,23 +222,47 @@ const editForm = reactive({ title: '', eventTime: '', emotion: '', location: '',
 // 将后端返回的 LocalDateTime 字符串规整为 el-date-picker 的 ISO value-format
 const normTime = (s?: string) => s ? s.replace(' ', 'T').replace(/\.\d+$/, '').slice(0, 19) : ''
 
-onMounted(()=>fetchList())
+onMounted(async()=>{
+  fetchList()
+  const id=Number(route.query.id)
+  if(id>0){
+    try{showDetail((await getMemoryDetailApi(id)).data)} catch { /* 请求层提示 */ }
+  }
+})
+const search=()=>{
+  keyword.value=searchKey.value.trim()
+  page.value=1
+  fetchList()
+}
+let latest=0
 const fetchList=async()=>{
+  const sequence=++latest
   loading.value=true
-  try{const r:any=await getMemoryListApi({memoryType:filterType.value||undefined,page:1,size:50});memories.value=r.data||[]}
-  catch(e:any){ElMessage.error(e?.message||'加载失败')}
-  finally{loading.value=false}
+  failed.value=false
+  try{
+    const {data}=await getMemoryListApi({memoryType:filterType.value||undefined,keyword:keyword.value,page:page.value,size,withTotal:true})
+    if(sequence!==latest) return
+    memories.value=data.items
+    total.value=data.total
+    if(page.value>1 && !data.items.length){
+      page.value=Math.max(1,Math.ceil(total.value/size))
+      fetchList()
+    }
+  } catch {
+    if(sequence===latest){failed.value=true;memories.value=[];total.value=0}
+  } finally{if(sequence===latest) loading.value=false}
 }
 const showDetail=(m:M)=>{cur.value=m;dlg.value=true;editing.value=false}
 const handleAnalyze=async()=>{
   if(!cur.value) return
   analyzing.value=true
   try{
-    const r:any=await analyzeMemoryApi(cur.value.id)
-    Object.assign(cur.value, r.data || {})
-    ElMessage.success('AI 分析完成')
+    const target=cur.value
+    const r=await analyzeMemoryApi(target.id)
+    Object.assign(target, r.data || {})
+    ElMessage.success('记忆分析完成')
     fetchList()
-  }catch(e:any){ElMessage.error(e?.message||'AI 分析失败')}
+  }catch{ /* 请求层提示 */ }
   finally{analyzing.value=false}
 }
 const startEdit=()=>{
@@ -228,6 +278,7 @@ const startEdit=()=>{
 }
 const handleSave=async()=>{
   if(!cur.value) return
+  if(cur.value.fileType==='text'&&!editForm.content.trim()){ElMessage.warning('正文不能为空');return}
   if(!editForm.title.trim()){ElMessage.warning('标题不能为空');return}
   saving.value=true
   try{
@@ -241,30 +292,22 @@ const handleSave=async()=>{
     if (editForm.eventTime) data.eventTime = editForm.eventTime
     if(cur.value.fileType==='text'||cur.value.content) data.content = editForm.content
 
-    console.log('[Memories] 发送更新请求:', JSON.stringify(data))
-    const res:any = await updateMemoryApi(cur.value.id, data)
-    console.log('[Memories] 更新响应:', res)
-
+    const target=cur.value
+    const {data:updated} = await updateMemoryApi(target.id, data)
     ElMessage.success('更新成功')
-    Object.assign(cur.value, data)
-    editing.value = false
+    Object.assign(target, updated)
+    if(cur.value===target) editing.value = false
     fetchList()
-  }catch(e:any){
-    // 打印完整错误信息到控制台，方便定位
-    console.error('[Memories] 更新失败完整错误:', e)
-    console.error('[Memories] 错误响应:', e?.response?.data)
-    const errMsg = e?.response?.data?.message || e?.message || '更新失败'
-    ElMessage.error(errMsg)
-  }
+  }catch{ /* 请求层提示 */ }
   finally{saving.value=false}
 }
 const del=async(m:M)=>{
-  try{await ElMessageBox.confirm('确定删除？','提示',{type:'warning'});await deleteMemoryApi(m.id);ElMessage.success('已删除');fetchList()}
+  try{await ElMessageBox.confirm('确定删除「'+m.title+'」吗？删除后无法恢复。','删除记忆',{type:'warning'});await deleteMemoryApi(m.id);ElMessage.success('已删除');fetchList()}
   catch{}
 }
 const fmt=(s:string)=>s?new Date(s).toLocaleDateString('zh-CN'):''
 const parseTags=(t?:string)=>t?t.split(',').filter(Boolean).map(x=>x.trim()):[]
-const typeLabel=(t:string)=>({photo:'照片',video:'视频',diary:'日记',travel:'旅行',study:'学习',daily:'日常',note:'笔记',thought:'感悟'}as any)[t]||t
+const typeLabel=(t:string)=>({photo:'照片',video:'视频',diary:'日记',travel:'旅行',study:'学习',daily:'日常',note:'笔记',thought:'感悟',party:'聚会'}as any)[t]||t
 const typeColor=(t:string)=>({photo:'success',video:'warning',diary:'',travel:'danger',study:'info'}as any)[t]||'info'
 </script>
 
@@ -279,7 +322,7 @@ const typeColor=(t:string)=>({photo:'success',video:'warning',diary:'',travel:'d
   padding: 10px 10px 22px 10px;
 }
 .mc-img-wrap{width:100%;aspect-ratio:4/3;border-radius:2px;overflow:hidden;background:rgba(232,137,75,0.04)}
-.mc-img-wrap img{width:100%;height:100%;object-fit:cover;filter:sepia(0.06) brightness(1.02)}
+.mc-img-wrap :deep(img){width:100%;height:100%;object-fit:cover;filter:sepia(0.06) brightness(1.02)}
 .mc-video-placeholder{display:flex;align-items:center;justify-content:center}
 /* 日记卡片 */
 .mc-diary-card{
@@ -289,7 +332,7 @@ const typeColor=(t:string)=>({photo:'success',video:'warning',diary:'',travel:'d
 }
 .diary-paper{
   width:100%;height:100%;
-  padding:12px 14px;
+  padding:22px;
   display:flex;flex-direction:column;
   position:relative;
 }
@@ -306,14 +349,14 @@ const typeColor=(t:string)=>({photo:'success',video:'warning',diary:'',travel:'d
   margin-bottom:8px;
   position:relative;z-index:1;
 }
-.diary-icon{font-size:14px;line-height:1}
+.diary-icon{font-size:18px;line-height:1}
 .diary-date{
   font-family:var(--font-hand);
-  font-size:10px;
+  font-size:13px;
   color:var(--text-muted);
 }
 .diary-lines{
-  display:flex;flex-direction:column;gap:3px;
+  display:none;flex-direction:column;gap:3px;
   margin-bottom:8px;
   position:relative;z-index:1;
 }
@@ -327,8 +370,8 @@ const typeColor=(t:string)=>({photo:'success',video:'warning',diary:'',travel:'d
 .diary-line:nth-child(4){width:96%}
 .diary-line:nth-child(5){width:78%}
 .diary-preview{
-  font-family:var(--font-hand);
-  font-size:11px;
+  font-family:var(--font-display);
+  font-size:16px;
   line-height:1.7;
   color:var(--text-secondary);
   overflow:hidden;
@@ -347,11 +390,11 @@ const typeColor=(t:string)=>({photo:'success',video:'warning',diary:'',travel:'d
   margin-right:2px;
 }
 .mc-meta{display:flex;justify-content:space-between;align-items:center;margin-top:8px;padding:0 2px}
-.mc-date{font-family:var(--font-hand);font-size:11px;color:var(--text-muted)}
-.mc-actions{position:absolute;top:14px;right:14px;opacity:0;transition:opacity 0.2s}
+.mc-date{font-size:13px;color:var(--text-muted)}
+.mc-actions{position:absolute;z-index:2;top:14px;right:14px;opacity:0;transition:opacity 0.2s}
 .memory-card:hover .mc-actions{opacity:1}
 .dlg-img{margin-bottom:16px}
-.dlg-img img{max-width:100%;border-radius:var(--radius-md)}
+.dlg-img :deep(img){max-width:100%;border-radius:var(--radius-md)}
 .ai-box{background:rgba(232,137,75,0.04);border:1px solid rgba(232,137,75,0.12);border-radius:var(--radius-md);padding:14px;margin:12px 0}
 .ai-box h4{color:var(--color-primary);margin-bottom:8px}
 .ai-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
@@ -401,4 +444,18 @@ const typeColor=(t:string)=>({photo:'success',video:'warning',diary:'',travel:'d
 :deep(.warm-dialog .el-dialog){border-radius:var(--radius-lg)!important}
 :deep(.el-input__wrapper){box-shadow:0 0 0 1px rgba(200,160,120,0.15) inset}
 :deep(.el-input__wrapper.is-focus){box-shadow:0 0 0 2px rgba(232,137,75,0.25) inset!important}
+
+h2{font:700 27px var(--font-display);margin-bottom:22px}
+.filter-bar{flex-wrap:wrap}
+.search-input{width:min(100%,300px)}
+.memory-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr))}
+.memory-grid .el-empty{grid-column:1/-1}
+.memory-card{overflow-wrap:anywhere}
+.memory-card .polaroid-caption{font:600 16px/1.5 var(--font-display);color:var(--text-primary);text-align:left;margin:14px 4px 8px}
+.analysis-note{font-size:12px;line-height:1.6;margin-top:14px;color:var(--text-secondary)}
+.mc-actions:focus-within{opacity:1}
+.el-pagination{justify-content:center;margin:28px 0}
+.dlg-img :deep(img){max-height:45vh;width:100%;object-fit:contain}
+@media (pointer:coarse){.mc-actions{opacity:1}}
+@media(max-width:650px){.filter-bar{padding:12px;gap:8px}.filter-bar .search-input{order:-1;width:100%}.filter-bar .el-button{margin:0}.detail-info-grid{grid-template-columns:1fr}.total-text{order:4}}
 </style>

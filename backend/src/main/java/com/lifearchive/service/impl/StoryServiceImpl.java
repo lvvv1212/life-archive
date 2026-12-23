@@ -5,8 +5,7 @@ import com.lifearchive.entity.Memory;
 import com.lifearchive.mapper.MemoryMapper;
 import com.lifearchive.service.StoryService;
 import com.lifearchive.service.ai.LLMClient;
-import com.lifearchive.service.rag.VectorStore;
-import lombok.extern.slf4j.Slf4j;
+import com.lifearchive.service.rag.KnowledgeBaseService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -14,12 +13,10 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.stream.Collectors;
 
 /**
  * AI 回忆故事生成服务实现
  */
-@Slf4j
 @Service
 public class StoryServiceImpl implements StoryService {
 
@@ -27,7 +24,7 @@ public class StoryServiceImpl implements StoryService {
     private MemoryMapper memoryMapper;
 
     @Autowired
-    private VectorStore vectorStore;
+    private KnowledgeBaseService knowledgeBase;
 
     @Autowired
     private LLMClient llmClient;
@@ -38,7 +35,7 @@ public class StoryServiceImpl implements StoryService {
     // 预设主题及其对应的检索关键词
     private static final Map<String, String> THEME_KEYWORDS = new LinkedHashMap<>() {{
         put("我的大学生活", "大学 校园 毕业 考试 学习 同学 图书馆 宿舍 社团 比赛");
-        put("我的旅行回忆", "旅行 旅游 出游 出发 景点 风景 海边 山川 美食");
+        put("我的旅行回忆", "旅行 旅游 出游 景点 风景 海边 山川 露营");
         put("我的成长故事", "成长 第一次 生日 毕业 面试 入职 获奖 比赛");
         put("我的美食之旅", "美食 餐厅 火锅 小吃 晚餐 午餐 好吃 美味");
         put("我的2024年", "2024");
@@ -54,7 +51,7 @@ public class StoryServiceImpl implements StoryService {
 
         // Step 2: 构建故事
         Story story;
-        if (llmClient.isEnabled()) {
+        if (!relevantMemories.isEmpty() && llmClient.isEnabled()) {
             story = generateWithLLM(theme, relevantMemories);
         } else {
             story = generateWithTemplate(theme, relevantMemories);
@@ -66,6 +63,10 @@ public class StoryServiceImpl implements StoryService {
         result.put("content", story.content);
         result.put("wordCount", countChineseWords(story.content));
         result.put("memoryCount", relevantMemories.size());
+        result.put("mode", story.mode);
+        result.put("sources", relevantMemories.stream().map(m -> Map.of(
+                "id", m.getId(), "title", m.getTitle(),
+                "photo", "image".equals(m.getFileType()) ? Objects.toString(m.getFileUrl(), "") : "")).toList());
         return result;
     }
 
@@ -84,58 +85,21 @@ public class StoryServiceImpl implements StoryService {
 
         // 向量检索相关记忆
         String keywords = THEME_KEYWORDS.getOrDefault(theme, theme);
-        List<VectorStore.SearchResult> vectorResults = new ArrayList<>();
-
-        // 如果向量库为空则先建索引
-        if (vectorStore.size() == 0) {
-            buildIndex(allMemories);
-        }
-
-        vectorResults = vectorStore.search(keywords, Math.min(20, allMemories.size()));
-
-        // 合并结果
-        Set<Long> seenIds = new HashSet<>();
-        List<Memory> relevant = new ArrayList<>();
-
-        for (VectorStore.SearchResult r : vectorResults) {
-            // 真实余弦相似度过滤：低于 0.10 视为无关，不纳入故事素材（原 0.03 为词频伪向量旧值）
-            if (r.similarity < 0.10) continue;
-            String id = r.id.replace("mem_", "");
-            try {
-                Long memId = Long.parseLong(id);
-                if (seenIds.add(memId)) {
-                    memoryMapper.selectById(memId);
-                    Memory mem = memoryMapper.selectById(memId);
-                    if (mem != null) relevant.add(mem);
-                }
-            } catch (NumberFormatException ignored) {}
-        }
-
-        // 关键词后备匹配
-        if (relevant.size() < 3) {
-            for (Memory mem : allMemories) {
-                if (seenIds.contains(mem.getId())) continue;
-                String text = buildMemoryText(mem).toLowerCase();
-                for (String kw : keywords.split("\\s+")) {
-                    if (text.contains(kw)) {
-                        relevant.add(mem);
-                        seenIds.add(mem.getId());
-                        break;
-                    }
-                }
+        Set<Long> matches = new LinkedHashSet<>();
+        for (Memory m : allMemories) {
+            String text = buildMemoryText(m).toLowerCase(Locale.ROOT);
+            if (Arrays.stream(keywords.toLowerCase(Locale.ROOT).split(" +")).anyMatch(text::contains)) {
+                matches.add(m.getId());
             }
         }
-
-        return relevant;
-    }
-
-    private void buildIndex(List<Memory> memories) {
-        for (Memory mem : memories) {
-            Map<String, Object> meta = new HashMap<>();
-            meta.put("id", mem.getId());
-            meta.put("title", mem.getTitle());
-            vectorStore.put("mem_" + mem.getId(), buildMemoryText(mem), meta);
+        if (matches.isEmpty() && !allMemories.isEmpty()) {
+            for (var hit : knowledgeBase.search(userId, keywords, maxMemories)) {
+                if (hit.similarity > 0.20) matches.add(((Number) hit.metadata.get("id")).longValue());
+            }
         }
+        // 只从当前账号的数据库结果取材，即使索引已过期也不会越权。
+        List<Memory> relevant = allMemories.stream().filter(m -> matches.contains(m.getId())).toList();
+        return relevant.subList(Math.max(0, relevant.size() - maxMemories), relevant.size());
     }
 
     private String buildMemoryText(Memory mem) {
@@ -146,6 +110,8 @@ public class StoryServiceImpl implements StoryService {
         if (mem.getTags() != null) sb.append(mem.getTags()).append("。");
         if (mem.getLocation() != null) sb.append("地点在").append(mem.getLocation()).append("。");
         if (mem.getEmotion() != null) sb.append("情绪是").append(mem.getEmotion()).append("。");
+        if (mem.getEventTime() != null) sb.append(mem.getEventTime().toLocalDate());
+        if ("travel".equals(mem.getMemoryType())) sb.append("旅行");
         return sb.toString();
     }
 
@@ -168,6 +134,7 @@ public class StoryServiceImpl implements StoryService {
             if (m.getEmotion() != null) {
                 memoryData.append("   情绪：").append(m.getEmotion()).append("\n");
             }
+            if (m.getContent() != null) memoryData.append("   正文：").append(truncate(m.getContent(), 800)).append("\n");
             if (m.getDescription() != null) {
                 memoryData.append("   描述：").append(m.getDescription()).append("\n");
             }
@@ -195,7 +162,7 @@ public class StoryServiceImpl implements StoryService {
         // 清理 LLM 回复中可能包裹的 Markdown 代码块
         content = cleanLLMResponse(content);
 
-        return new Story("《" + theme + "》", content);
+        return new Story("《" + theme + "》", content, "ai");
     }
 
     /**
@@ -253,110 +220,17 @@ public class StoryServiceImpl implements StoryService {
         String title = "《" + theme + "》";
         StringBuilder article = new StringBuilder();
 
-        // 标题
-        article.append("# ").append(title).append("\n\n");
-
-        // 引言
-        article.append("> 本文由 LifeArchive AI 根据你的个人记忆自动生成。");
-        article.append("基于 ").append(memories.size()).append(" 条相关记忆记录。\n\n");
-
-        if (memories.isEmpty()) {
-            article.append("暂时没有找到与「").append(theme).append("」相关的记忆。\n\n");
-            article.append("💡 **建议**：上传更多相关的照片或日记，让 AI 更好地为你生成回忆文章。\n");
-            return new Story(title, article.toString());
-        }
-
-        // 按年份分组
-        DateTimeFormatter yearFmt = DateTimeFormatter.ofPattern("yyyy年");
-        DateTimeFormatter dateFmt = DateTimeFormatter.ofPattern("yyyy年MM月dd日");
-
-        Map<Integer, List<Memory>> yearGroups = new LinkedHashMap<>();
-        for (Memory m : memories) {
-            LocalDateTime t = safeTime(m);
-            yearGroups.computeIfAbsent(t.getYear(), k -> new ArrayList<>()).add(m);
-        }
-
-        // 写引言段
-        article.append("回首过往，那些珍贵的记忆片段构成了我人生的精彩篇章。");
-        article.append("从 ").append(memories.get(0).getTitle());
-        article.append(" 到 ").append(memories.get(memories.size() - 1).getTitle());
-        article.append("，每一段经历都值得被铭记。\n\n");
-
-        // 按年份写章节
-        int chapterNum = 1;
-        for (Map.Entry<Integer, List<Memory>> entry : yearGroups.entrySet()) {
-            int year = entry.getKey();
-            List<Memory> yearMemories = entry.getValue();
-
-            // 统计情绪
-            Map<String, Long> emotionCount = yearMemories.stream()
-                    .filter(m -> m.getEmotion() != null)
-                    .collect(Collectors.groupingBy(Memory::getEmotion, Collectors.counting()));
-            String dominantEmotion = emotionCount.entrySet().stream()
-                    .max(Map.Entry.comparingByValue())
-                    .map(Map.Entry::getKey)
-                    .orElse("平静");
-
-            article.append("## 第").append(toChinese(chapterNum)).append("章：")
-                    .append(year).append("年\n\n");
-
-            // 写记忆条目
-            for (int i = 0; i < yearMemories.size(); i++) {
-                Memory m = yearMemories.get(i);
-                LocalDateTime t = safeTime(m);
-                article.append("**").append(t.format(dateFmt)).append("**");
-
-                if (m.getLocation() != null) {
-                    article.append(" · 📍 ").append(m.getLocation());
-                }
-                article.append("\n\n");
-
-                article.append(m.getTitle());
-                if (m.getAiSummary() != null) {
-                    article.append("——").append(m.getAiSummary());
-                } else if (m.getDescription() != null) {
-                    article.append("——").append(truncate(m.getDescription(), 120));
-                }
-                article.append("\n\n");
-
-                if (m.getEmotion() != null) {
-                    article.append("> 心情：").append(m.getEmotion()).append("\n\n");
-                }
-
-                // 每段之间加分隔
-                if (i < yearMemories.size() - 1) {
-                    article.append("\n");
-                }
+        for (Memory memory : memories) {
+            article.append("## ").append(safeTime(memory).toLocalDate());
+            if (memory.getLocation() != null && !memory.getLocation().isBlank()) {
+                article.append(" · ").append(memory.getLocation());
             }
-
-            // 章节结尾
-            article.append("\n那一年，我主要的心情是 **").append(dominantEmotion).append("**");
-            article.append("，共记录了 ").append(yearMemories.size()).append(" 个珍贵的瞬间。\n\n");
-
-            chapterNum++;
+            article.append("\n\n**").append(memory.getTitle()).append("**\n\n");
+            String body = java.util.stream.Stream.of(memory.getContent(), memory.getDescription(), memory.getAiSummary())
+                    .filter(t -> t != null && !t.isBlank()).findFirst().orElse("");
+            article.append(body).append("\n\n");
         }
-
-        // 结尾
-        article.append("---\n\n");
-        article.append("## 写在最后\n\n");
-        article.append("每一段记忆都是人生的一部分，它们共同构成了今天的我。");
-        article.append("感谢 LifeArchive 帮我记录下这些珍贵的瞬间。");
-        article.append("未来还有更多精彩等待着我去创造。\n\n");
-
-        // 记忆统计
-        article.append("---\n\n");
-        article.append("📊 **数据统计**\n\n");
-        article.append("- 相关记忆：").append(memories.size()).append(" 条\n");
-        article.append("- 时间跨度：")
-                .append(safeTime(memories.get(0)).getYear())
-                .append("年 — ")
-                .append(safeTime(memories.get(memories.size() - 1)).getYear())
-                .append("年\n");
-
-        long locationCount = memories.stream().filter(m -> m.getLocation() != null).count();
-        article.append("- 涉及地点：").append(locationCount).append(" 个\n");
-
-        return new Story(title, article.toString());
+        return new Story(title, article.toString(), "template");
     }
 
     // ========== 工具方法 ==========
@@ -391,31 +265,11 @@ public class StoryServiceImpl implements StoryService {
         return text.length() > maxLen ? text.substring(0, maxLen) + "…" : text;
     }
 
-    private String toChinese(int n) {
-        String[] map = {"零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"};
-        if (n <= 10) return map[n];
-        if (n < 20) return "十" + map[n % 10];
-        if (n < 100) return map[n / 10] + "十" + (n % 10 == 0 ? "" : map[n % 10]);
-        return String.valueOf(n);
-    }
-
-    /**
-     * 安全获取记忆时间：优先 eventTime，其次 createdAt，最后兜底当前时间。
-     * 避免 eventTime 与 createdAt 同时为空时 NPE，导致整篇生成失败（前端表现为文章空白）。
-     */
     private LocalDateTime safeTime(Memory m) {
         if (m.getEventTime() != null) return m.getEventTime();
         if (m.getCreatedAt() != null) return m.getCreatedAt();
         return LocalDateTime.now();
     }
 
-    private static class Story {
-        String title;
-        String content;
-
-        Story(String title, String content) {
-            this.title = title;
-            this.content = content;
-        }
-    }
+    private record Story(String title, String content, String mode) {}
 }
